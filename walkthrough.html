@@ -1,0 +1,792 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wide OR in Lean · A guided proof</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#182b39;background:#fbfaf6;font:17px/1.6 system-ui,sans-serif}
+main{max-width:960px;padding:44px clamp(16px,4vw,56px) 100px;margin:auto}h1,h2,h3{line-height:1.18;letter-spacing:-.025em}h1,h2{font-family:Georgia,serif;font-weight:normal}h1{font-size:clamp(38px,6vw,62px);margin:15px 0}h2{font-size:34px;margin:0 0 22px}h3{font-size:20px;margin:27px 0 10px}section{padding:35px 0;border-top:1px solid #bcc9c7}nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin:20px 0 34px}a,summary{color:#006659}small,.tag{font:600 12px/1.5 system-ui;letter-spacing:.05em;color:#507071}.tag{letter-spacing:.15em}code,pre,.ln{font:14px/1.62 ui-monospace,Menlo,monospace}code{color:#06564c;overflow-wrap:anywhere}pre{margin:0;overflow:auto;padding:16px;background:#102834;color:#e5f3ee;tab-size:2}.ln{display:inline-block;width:3em;color:#8cb1b9;user-select:none}details{margin:10px 0;background:#eff3ef;border-radius:5px;overflow:hidden}summary{padding:11px 15px;cursor:pointer;font-size:15px;font-weight:600}summary small{float:right}p{margin:14px 0}.eq{background:white;border-left:3px solid #148175;margin:16px 0;padding:13px 20px;font:20px/1.75 Georgia,serif;overflow:auto}.eq sup,.eq sub{font-size:71%}table{border-collapse:collapse;width:100%;font-size:16px}td,th{padding:10px 6px;text-align:left;vertical-align:top;border-bottom:1px solid #d9dfd9}th{color:#556967;font-size:13px}td:first-child{width:28%}.aside{color:#465e69;font-size:15px}@media(max-width:640px){summary small{display:block;float:none;margin-left:1em}td,th{font-size:14px}.eq{font-size:18px}}@media print{details:not([open]),nav{display:none}pre{white-space:pre-wrap;color:#182b39;background:white;font-size:10px}section{padding:14px 0}}
+</style><main>
+<div class="tag">LEAN 4.32.0 &nbsp; / &nbsp; QUANTUM CIRCUITS</div>
+<h1>Why linear size limits OR accuracy</h1>
+<p>Start with the concrete theorem. Then follow a single input flip through the proof. Open the green rows to see the Lean source with line numbers.</p>
+<nav><a href="#statement">Statement</a><a href="#model">Qubits</a><a href="#error">Errors</a><a href="#cut">Cuts</a><a href="#selection">Selection</a><a href="#witness">Witness</a><a href="#finish">Conclusion</a><a href="#check">Verification</a></nav>
+<section id="statement"><h2>1. What Lean accepts and returns</h2>
+<p>In <code>WideOR.Qubits.lowerBound</code>, fix the depth ceiling d, a positive arity coefficient C and 0 &lt; α ≤ 1. Lean proves that there exists a common threshold n₀. Every allowed circuit on n ≥ n₀ inputs with total arity s ≤ Cn satisfies</p>
+<div class="eq">ε(M) ≥ 2<sup>−αn</sup> &nbsp; &nbsp; and &nbsp; &nbsp; p(M) ≥ 2<sup>−2αn</sup> ≥ 2<sup>−2αn−1</sup>.</div>
+<details><summary>Read the theorem and its proof <small>Main.lean · 8–22</small></summary><pre><span class="ln">8</span>theorem lowerBound (d : ℕ) (C α : ℝ) (hc : 0 &lt; C) (ha : 0 &lt; α) (hu : α ≤ 1) :
+<span class="ln">9</span>    ∃ n₀ : ℕ, ∀ {Ω I : Wires} {a s : ℕ} {M : Op (State Ω)}
+<span class="ln">10</span>      (hi : I ⊆ Ω) (hw : a ∈ Ω) (ha&#x27; : a ∉ I),
+<span class="ln">11</span>      n₀ ≤ I.card → (s : ℝ) ≤ C * I.card → Circuit (net Ω) Ω d s M →
+<span class="ln">12</span>      (2 : ℝ) ^ (-(α * I.card)) ≤
+<span class="ln">13</span>        coherentError (oracle hi hw ha&#x27;) (LinearMap.toContinuousLinearMap M) ∧
+<span class="ln">14</span>      (2 : ℝ) ^ (-(2 * α * I.card) - 1) ≤ booleanError (data Ω I) (readout Ω a) M ∧
+<span class="ln">15</span>      (2 : ℝ) ^ (-(2 * α * I.card)) ≤ booleanError (data Ω I) (readout Ω a) M := by
+<span class="ln">16</span>  obtain ⟨n, h⟩ := coherent d C α hc ha hu
+<span class="ln">17</span>  obtain ⟨m, g⟩ := boolean d C α hc ha hu
+<span class="ln">18</span>  refine ⟨max n m, ?_⟩
+<span class="ln">19</span>  intro Ω I a s M hi hw ha&#x27; big cost circ
+<span class="ln">20</span>  have e := g (data Ω I) (readout Ω a) (by omega) cost circ
+<span class="ln">21</span>  exact ⟨h _ _ (oracle hi hw ha&#x27;) (LinearMap.toContinuousLinearMap M) (by omega) cost circ,
+<span class="ln">22</span>    (Real.rpow_le_rpow_of_exponent_le (by norm_num) (by linarith)).trans e, e⟩</pre></details>
+<table><tr><th>Lean fragment</th><th>Mathematical meaning</th></tr>
+<tr><td><code>(hc : 0 &lt; C)</code></td><td>A named proof that C is positive. The other inequalities have their own proof arguments.</td></tr>
+<tr><td><code>∃ n₀, ∀ …</code></td><td>The threshold comes first. It cannot depend on the wire set, workspace dimension or gates.</td></tr>
+<tr><td><code>{Ω I : Wires}</code></td><td>Finite sets of natural-number labels. Ω contains all wires and I contains the data inputs. Lean usually infers arguments in braces.</td></tr>
+<tr><td><code>hi, hw, ha'</code></td><td>I ⊆ Ω. The answer a belongs to Ω and lies outside I. The remaining wires form the workspace.</td></tr>
+<tr><td><code>I.card</code> and <code>↑s</code></td><td>n is the cardinality of I. An up arrow in the printed type converts a natural number into a real number.</td></tr>
+<tr><td><code>Circuit … d s M</code></td><td>A derivation that M can be built with at most d layers and total arity exactly s. The comparison to Cn is a separate hypothesis.</td></tr>
+<tr><td><code>→</code> and <code>∧</code></td><td>Each arrow asks for another hypothesis. The result is a conjunction. The parts give coherent error, the printed Boolean inequality and its strengthening.</td></tr></table>
+<p><code>:= by</code> starts the proof. <code>obtain ⟨n,h⟩</code> takes a threshold and its guarantee from a theorem. <code>refine ⟨max n m, ?_⟩</code> supplies the common threshold and leaves its guarantee as a goal. <code>intro</code> names arbitrary inputs. <code>exact</code> supplies a proof. Here <code>omega</code> checks the integer inequalities implied by the maximum.</p>
+</section>
+<section id="model"><h2>2. What counts as a circuit</h2>
+<p><code>Bits Ω</code> assigns one Boolean to each physical wire. <code>State Ω</code> is the Euclidean space of complex amplitudes on those assignments. A subset x of I denotes the positions of the ones. For example, x = {2,5} has exactly those two bits set.</p>
+<details><summary>Inspect the state space and permutations <small>Qubits.lean · 8–35</small></summary><pre><span class="ln">8</span>abbrev Bits (Ω : Wires) := ↥Ω → Bool
+<span class="ln">9</span>abbrev State (Ω : Wires) := EuclideanSpace ℂ (Bits Ω)
+<span class="ln">10</span>variable {Ω : Wires}
+<span class="ln">11</span>
+<span class="ln">12</span>def bit (i : ℕ) (x : Bits Ω) := if h : i ∈ Ω then x ⟨i,h⟩ else false
+<span class="ln">13</span>
+<span class="ln">14</span>def toggle (T : Wires) (x : Bits Ω) : Bits Ω :=
+<span class="ln">15</span>  fun j =&gt; if j.val ∈ T then !(x j) else x j
+<span class="ln">16</span>
+<span class="ln">17</span>theorem twice (T : Wires) : Function.Involutive (toggle (Ω := Ω) T) := by
+<span class="ln">18</span>  intro x
+<span class="ln">19</span>  funext j
+<span class="ln">20</span>  by_cases h : j.val ∈ T &lt;;&gt; simp [toggle,h]
+<span class="ln">21</span>
+<span class="ln">22</span>theorem outside {i : ℕ} {T : Wires} (h : i ∉ T) (x : Bits Ω) :
+<span class="ln">23</span>    bit i (toggle T x) = bit i x := by simp [bit,toggle,h]
+<span class="ln">24</span>
+<span class="ln">25</span>def pull (f : Bits Ω → Bits Ω) : Op (State Ω) where
+<span class="ln">26</span>  toFun v := WithLp.toLp 2 fun x =&gt; v (f x)
+<span class="ln">27</span>  map_add&#x27; _ _ := rfl
+<span class="ln">28</span>  map_smul&#x27; _ _ := rfl
+<span class="ln">29</span>
+<span class="ln">30</span>theorem pull_norm {f : Bits Ω → Bits Ω} (hf : Function.Involutive f) (v : State Ω) :
+<span class="ln">31</span>    ‖pull f v‖ = ‖v‖ := by
+<span class="ln">32</span>  rw [EuclideanSpace.norm_eq, EuclideanSpace.norm_eq]
+<span class="ln">33</span>  exact congrArg Real.sqrt (Equiv.sum_comp (hf.toPerm f) (fun i =&gt; ‖v i‖ ^ 2))
+<span class="ln">34</span>
+<span class="ln">35</span>theorem pull_sq {f : Bits Ω → Bits Ω} (hf : Function.Involutive f) :</pre></details>
+<p>Lean treats complex vectors as a real normed space. The norm is still the complex Euclidean norm. For a complex-linear map the operator norm is unchanged because the unit vectors are unchanged. The lower bound applies to every gate in the formal model.</p>
+<p>For a two-by-two matrix B, choose a(b) = B<sub>b,b</sub> and u(b) = B<sub>b,1−b</sub>. The output on y is a(yᵢ)ψ(y) + u(yᵢ)ψ(y with bit i flipped). The <code>site_round</code> interface takes the forward and inverse coefficients and their isometry and inverse laws. Distinct sites commute by expanding both expressions. Lean defines locality through commutation with all operators that commute with the site matrices on the support.</p>
+<details><summary>See the matrix action and locality proof <small>Qubits.lean · 44–94</small></summary><pre><span class="ln">44</span>/-- Every two-by-two complex matrix acts by combining the same row&#x27;s
+<span class="ln">45</span>unchanged and flipped amplitudes. -/
+<span class="ln">46</span>def site (Ω : Wires) (i : ℕ) (a b : Bool → ℂ) : Op (State Ω) where
+<span class="ln">47</span>  toFun v := WithLp.toLp 2 fun x =&gt; a (bit i x) * v x + b (bit i x) * v (toggle {i} x)
+<span class="ln">48</span>  map_add&#x27; := by
+<span class="ln">49</span>    intro v w
+<span class="ln">50</span>    apply PiLp.ext
+<span class="ln">51</span>    intro x
+<span class="ln">52</span>    simp only [PiLp.add_apply]
+<span class="ln">53</span>    ring
+<span class="ln">54</span>  map_smul&#x27; := by
+<span class="ln">55</span>    intro c v
+<span class="ln">56</span>    apply PiLp.ext
+<span class="ln">57</span>    intro x
+<span class="ln">58</span>    simp only [PiLp.smul_apply, RingHom.id_apply, Complex.real_smul]
+<span class="ln">59</span>    ring
+<span class="ln">60</span>
+<span class="ln">61</span>theorem site_apply (i : ℕ) (a b : Bool → ℂ) (v : State Ω) (x : Bits Ω) :
+<span class="ln">62</span>    site Ω i a b v x = a (bit i x) * v x + b (bit i x) * v (toggle {i} x) := rfl
+<span class="ln">63</span>
+<span class="ln">64</span>theorem site_comm {i j : ℕ} (h : i ≠ j) (a b c d : Bool → ℂ) :
+<span class="ln">65</span>    Commute (site Ω i a b) (site Ω j c d) := by
+<span class="ln">66</span>  have flip (x : Bits Ω) : toggle {i} (toggle {j} x) = toggle {j} (toggle {i} x) := by
+<span class="ln">67</span>    funext k
+<span class="ln">68</span>    by_cases hi : k.val = i &lt;;&gt; by_cases hj : k.val = j &lt;;&gt; simp [toggle,hi,hj,h,Ne.symm h]
+<span class="ln">69</span>  apply LinearMap.ext
+<span class="ln">70</span>  intro v
+<span class="ln">71</span>  apply PiLp.ext
+<span class="ln">72</span>  intro x
+<span class="ln">73</span>  simp only [Module.End.mul_apply, site_apply, outside (show i ∉ ({j} : Wires) by simp [h]),
+<span class="ln">74</span>    outside (show j ∉ ({i} : Wires) by simp [Ne.symm h]), flip]
+<span class="ln">75</span>  ring
+<span class="ln">76</span>
+<span class="ln">77</span>/-- The double commutant of all single-site matrices on the indicated wires. -/
+<span class="ln">78</span>def net (Ω : Wires) : Net (State Ω) where
+<span class="ln">79</span>  onW S A := ∀ B : Op (State Ω), (∀ i ∈ S, ∀ a b, Commute (site Ω i a b) B) → Commute A B
+<span class="ln">80</span>  one := fun _ B _ =&gt; Commute.one_left B
+<span class="ln">81</span>  mono := fun h p B k =&gt; p B (fun i hi =&gt; k i (h hi))
+<span class="ln">82</span>  mul := fun p q B k =&gt; (p B k).mul_left (q B k)
+<span class="ln">83</span>  commute := by
+<span class="ln">84</span>    intro S T A B dis la lb
+<span class="ln">85</span>    apply la B
+<span class="ln">86</span>    intro i hi a b
+<span class="ln">87</span>    apply Commute.symm
+<span class="ln">88</span>    apply lb
+<span class="ln">89</span>    intro j hj c d
+<span class="ln">90</span>    exact site_comm (show j ≠ i from fun e =&gt; disjoint_left.mp dis hi (e ▸ hj)) _ _ _ _
+<span class="ln">91</span>
+<span class="ln">92</span>theorem onSite (i : ℕ) (a b : Bool → ℂ) : (net Ω).onW {i} (site Ω i a b) :=
+<span class="ln">93</span>  fun _ k =&gt; k i (mem_singleton_self _) a b
+<span class="ln">94</span></pre></details>
+<details><summary>See the one-qubit assumptions <small>Fanout.lean · 75–82</small></summary><pre><span class="ln">75</span>
+<span class="ln">76</span>/-- Any one-qubit matrix together with its isometric inverse fits the syntax. -/
+<span class="ln">77</span>theorem site_round (i : ℕ) (a b u v : Bool → ℂ)
+<span class="ln">78</span>    (f : ∀ x : State Ω, ‖site Ω i a b x‖ = ‖x‖)
+<span class="ln">79</span>    (g : ∀ x : State Ω, ‖site Ω i u v x‖ = ‖x‖)
+<span class="ln">80</span>    (fg : site Ω i a b * site Ω i u v = 1) (gf : site Ω i u v * site Ω i a b = 1) :
+<span class="ln">81</span>    Round (net Ω) {i} (site Ω i a b) :=
+<span class="ln">82</span>  .small ⟨_,_,⟨onSite _ _ _,f⟩,⟨onSite _ _ _,g⟩,fg,gf⟩ (by simp)</pre></details>
+<p><code>fan_round</code> proves the fanout rule for the permutation of bit strings. Control zero leaves the targets unchanged and control one flips them all. A singleton target is CNOT. The disjoint supports in <code>Round.parallel</code> make the layer support size equal to the sum of its gate arities.</p>
+<details><summary>Derive both branches of a fanout <small>Fanout.lean · 15–73</small></summary><pre><span class="ln">15</span>
+<span class="ln">16</span>theorem fanParts (Ω : Wires) (hc : c ∉ T) :
+<span class="ln">17</span>    Branch (net Ω) c (insert c T) (proj Ω c false) ∧
+<span class="ln">18</span>    Branch (net Ω) c (insert c T) (pull (toggle T) * proj Ω c true) := by
+<span class="ln">19</span>  induction T using Finset.induction_on with
+<span class="ln">20</span>  | empty =&gt;
+<span class="ln">21</span>    have id : pull (toggle (Ω := Ω) ∅) = 1 := by
+<span class="ln">22</span>      apply LinearMap.ext
+<span class="ln">23</span>      intro v
+<span class="ln">24</span>      apply PiLp.ext
+<span class="ln">25</span>      intro x
+<span class="ln">26</span>      change v (toggle ∅ x) = v x
+<span class="ln">27</span>      simp [show toggle ∅ x = x by funext j; simp [toggle]]
+<span class="ln">28</span>    rw [id, one_mul]
+<span class="ln">29</span>    exact ⟨.control _ (onSite _ _ _), .control _ (onSite _ _ _)⟩
+<span class="ln">30</span>  | @insert i T hi ih =&gt;
+<span class="ln">31</span>    obtain ⟨ne, hn⟩ := (show c ≠ i ∧ c ∉ T by simpa using hc)
+<span class="ln">32</span>    obtain ⟨a,b⟩ := ih hn
+<span class="ln">33</span>    have fresh : i ∉ insert c T := by simp [hi, Ne.symm ne]
+<span class="ln">34</span>    rw [insert_comm]
+<span class="ln">35</span>    have e : pull (toggle (Ω := Ω) (insert i T)) = X Ω i * pull (toggle T) := by
+<span class="ln">36</span>      apply LinearMap.ext
+<span class="ln">37</span>      intro v
+<span class="ln">38</span>      apply PiLp.ext
+<span class="ln">39</span>      intro x
+<span class="ln">40</span>      change v (toggle (insert i T) x) = v (toggle T (toggle {i} x))
+<span class="ln">41</span>      apply congrArg (fun z : Bits Ω =&gt; v z)
+<span class="ln">42</span>      funext j
+<span class="ln">43</span>      by_cases h : j.val = i &lt;;&gt; simp [toggle,h,hi]
+<span class="ln">44</span>    rw [e, mul_assoc]
+<span class="ln">45</span>    have a&#x27; := a.target i fresh (GateOp.id _ _)
+<span class="ln">46</span>    change Branch _ _ _ (1 * _) at a&#x27;
+<span class="ln">47</span>    rw [one_mul] at a&#x27;
+<span class="ln">48</span>    exact ⟨a&#x27;, b.target i fresh (xGate Ω i)⟩
+<span class="ln">49</span>
+<span class="ln">50</span>def fanBits (c : ℕ) (T : Wires) (x : Bits Ω) := if bit c x then toggle T x else x
+<span class="ln">51</span>
+<span class="ln">52</span>theorem fan_round (Ω : Wires) (hc : c ∉ T) :
+<span class="ln">53</span>    Round (net Ω) (insert c T) (pull (fanBits c T)) := by
+<span class="ln">54</span>  have inv : Function.Involutive (fanBits (Ω := Ω) c T) := by
+<span class="ln">55</span>    intro x
+<span class="ln">56</span>    cases h : bit c x &lt;;&gt; simp [fanBits, h, outside hc, twice T x]
+<span class="ln">57</span>  let A := pull (fanBits (Ω := Ω) c T)
+<span class="ln">58</span>  let F := fun z : Bool =&gt; if z then pull (toggle T) * proj Ω c true else proj Ω c false
+<span class="ln">59</span>  obtain ⟨a,b⟩ := fanParts Ω hc
+<span class="ln">60</span>  have sum : F false + F true = A := by
+<span class="ln">61</span>    apply LinearMap.ext
+<span class="ln">62</span>    intro v
+<span class="ln">63</span>    apply PiLp.ext
+<span class="ln">64</span>    intro x
+<span class="ln">65</span>    change proj Ω c false v x + proj Ω c true v (toggle T x) = v (fanBits c T x)
+<span class="ln">66</span>    rw [proj_apply, proj_apply, outside hc]
+<span class="ln">67</span>    cases h : bit c x &lt;;&gt; simp [fanBits,h]
+<span class="ln">68</span>  have loc : (net Ω).onW (insert c T) A := by
+<span class="ln">69</span>    rw [← sum]
+<span class="ln">70</span>    intro B h
+<span class="ln">71</span>    exact (branch_local a B h).add_left (branch_local b B h)
+<span class="ln">72</span>  have iso : IsoOn (net Ω) (insert c T) A := ⟨loc, pull_norm inv⟩
+<span class="ln">73</span>  let u : GateOp (net Ω) (insert c T) := ⟨A,A,iso,iso,pull_sq inv,pull_sq inv⟩</pre></details>
+<details><summary>Inspect a parallel layer <small>Circuit.lean · 44–52</small></summary><pre><span class="ln">44</span>/-- Syntax for an ordinary layer. A controlled product must be a self-inverse
+<span class="ln">45</span>unitary. A CNOT also fits the bounded-arity constructor. -/
+<span class="ln">46</span>inductive Round (L : Net V) : Wires → Op V → Prop
+<span class="ln">47</span>  | small {G : Wires} (a : GateOp L G) (size : G.card ≤ 2) : Round L G a.f
+<span class="ln">48</span>  | fan {G : Wires} (a : GateOp L G) (rev : a.g = a.f) (c : ℕ) (hc : c ∈ G)
+<span class="ln">49</span>      (F : Bool → Op V) (sum : F false + F true = a.f)
+<span class="ln">50</span>      (parts : ∀ j, Branch L c G (F j)) : Round L G a.f
+<span class="ln">51</span>  | parallel {G K : Wires} {M N : Op V} (left : Round L G M) (right : Round L K N)
+<span class="ln">52</span>      (dis : Disjoint G K) : Round L (G ∪ K) (M * N)</pre></details>
+<details><summary>Inspect depth and size <small>Circuit.lean · 73–78</small></summary><pre><span class="ln">73</span>/-- First index bounds depth. Second index is the sum of all arities. -/
+<span class="ln">74</span>inductive Circuit (L : Net V) (Ω : Wires) : ℕ → ℕ → Op V → Prop
+<span class="ln">75</span>  | nil {d : ℕ} : Circuit L Ω d 0 1
+<span class="ln">76</span>  | step {G : Wires} {A M : Op V} {d s : ℕ} (wires : G ⊆ Ω) (a : Round L G A)
+<span class="ln">77</span>      (tail : Circuit L Ω d s M) : Circuit L Ω (d+1) (G.card + s) (M * A)
+<span class="ln">78</span></pre></details>
+<p>In <code>Circuit.step</code>, A acts first. The remaining circuit M acts next, so the result is <code>M * A</code>. The empty circuit fits any depth bound. A separate predicate <code>Run</code> admits a single-wire local operation as a stage for the proof. The final theorem takes an ordinary <code>Circuit</code>.</p>
+</section>
+<section id="error"><h2>3. Reduce both errors to distances between columns</h2>
+<p>Let P project the answer onto zero and keep every output wire. The ideal projected map sends the zero input to a unit vector z and every nonzero input to zero. <code>Approx</code> bounds the distance to these ideal columns for every subset x of the selected inputs J.</p>
+<details><summary>Read the input and column specifications <small>Basic.lean · 38–48</small></summary><pre><span class="ln">38</span>/-- Each subset denotes the positions of the ones. All other wires start at zero. -/
+<span class="ln">39</span>structure Data (I : Wires) where
+<span class="ln">40</span>  ket : Wires → V
+<span class="ln">41</span>  norm : ∀ x ⊆ I, ‖ket x‖ = 1
+<span class="ln">42</span>  X : ℕ → Op V
+<span class="ln">43</span>  flip : ∀ i ∈ I, IsoOn L {i} (X i)
+<span class="ln">44</span>  step : ∀ i ∈ I, ∀ x ⊆ I, i ∉ x → X i (ket x) = ket (insert i x)
+<span class="ln">45</span>
+<span class="ln">46</span>variable {L} {I : Wires}
+<span class="ln">47</span>def Approx (b : Data L I) (J : Wires) (M : Op V) (z : V) (ε : ℝ) :=
+<span class="ln">48</span>  ∀ x ⊆ J, ‖M (b.ket x) - (if x = ∅ then z else 0)‖ ≤ ε</pre></details>
+<details><summary>Compare the two error definitions <small>Bounds.lean · 35–44</small></summary><pre><span class="ln">35</span>def coherentError {b : Data L I} {o : Readout L} (u : Oracle U b o) (A : V →L[ℝ] V) :=
+<span class="ln">36</span>  ‖A.comp u.J - u.J.comp u.ideal‖
+<span class="ln">37</span>
+<span class="ln">38</span>/-- The bad amplitude is (1-P) on zero and P on every nonzero input. -/
+<span class="ln">39</span>def wrong (b : Data L I) (o : Readout L) (A : Op V) (x : Wires) : V :=
+<span class="ln">40</span>  let y := A (b.ket x)
+<span class="ln">41</span>  if x = ∅ then y - o.P y else o.P y
+<span class="ln">42</span>
+<span class="ln">43</span>def booleanError (b : Data L I) (o : Readout L) (A : Op V) : ℝ :=
+<span class="ln">44</span>  I.powerset.sup&#x27; ⟨∅, mem_powerset.mpr (empty_subset _)⟩ (fun x =&gt; ‖wrong b o A x‖ ^ 2)</pre></details>
+<h3>Coherent error</h3>
+<p>The logical domain consists of wavefunctions supported on strings with zero workspace. The inclusion J₀ preserves their norm. The ideal permutation toggles the answer on every nonzero data string, for either starting answer. Lean proves that action in <code>or_action</code>.</p>
+<div class="eq">ε = ‖MJ₀ − J₀U<sub>OR</sub>‖<sub>op</sub><br>
+‖P(MJ₀ − J₀U<sub>OR</sub>)|x,0⟩‖ ≤ ‖(MJ₀ − J₀U<sub>OR</sub>)|x,0⟩‖ ≤ ε.</div>
+<p>The first inequality uses the contraction P. The second uses the operator norm on a unit input. Testing answer zero suffices to lower-bound a norm that also tests arbitrary answer states.</p>
+<details><summary>Inspect the initialized subspace and the oracle <small>Physical.lean · 10–33</small></summary><pre><span class="ln">10</span>/-- All amplitudes with any nonzero workspace bit vanish. -/
+<span class="ln">11</span>def initialized (Ω D : Wires) : Submodule ℝ (State Ω) where
+<span class="ln">12</span>  carrier := {v | ∀ x : Bits Ω, ∀ j : ↥Ω, j.val ∉ D → x j = true → v x = 0}
+<span class="ln">13</span>  zero_mem&#x27; := by intro x j _ _; rfl
+<span class="ln">14</span>  add_mem&#x27; := by
+<span class="ln">15</span>    intro v w hv hw x j hj h
+<span class="ln">16</span>    rw [PiLp.add_apply, hv x j hj h, hw x j hj h, add_zero]
+<span class="ln">17</span>  smul_mem&#x27; := by
+<span class="ln">18</span>    intro c v hv x j hj h
+<span class="ln">19</span>    rw [PiLp.smul_apply, hv x j hj h, smul_zero]
+<span class="ln">20</span>
+<span class="ln">21</span>def orBits (I : Wires) (a : ℕ) (x : Bits Ω) : Bits Ω :=
+<span class="ln">22</span>  if ∃ i ∈ I, bit i x = true then toggle {a} x else x
+<span class="ln">23</span>
+<span class="ln">24</span>def ideal (Ω I : Wires) (a : ℕ) :
+<span class="ln">25</span>    initialized Ω (insert a I) →L[ℝ] initialized Ω (insert a I) :=
+<span class="ln">26</span>  LinearMap.toContinuousLinearMap
+<span class="ln">27</span>    (LinearMap.codRestrict _ ((pull (orBits I a)).comp (initialized Ω (insert a I)).subtype)
+<span class="ln">28</span>      (by
+<span class="ln">29</span>        intro v x j hj hx
+<span class="ln">30</span>        apply v.property (orBits I a x) j hj
+<span class="ln">31</span>        have ne : j.val ≠ a := fun e =&gt; hj (mem_insert.mpr (.inl e))
+<span class="ln">32</span>        unfold orBits
+<span class="ln">33</span>        split &lt;;&gt; simp [toggle, ne, hx]))</pre></details>
+<details><summary>Check the action on basis states <small>Physical.lean · 57–91</small></summary><pre><span class="ln">57</span>theorem or_action (hi : I ⊆ Ω) (ha : a ∉ I) {S : Wires} (hs : S ⊆ I) (z : Bool) :
+<span class="ln">58</span>    ideal Ω I a (logicalKet Ω I a S z) =
+<span class="ln">59</span>    logicalKet Ω I a S (if S = ∅ then z else !z) := by
+<span class="ln">60</span>  apply Subtype.ext
+<span class="ln">61</span>  change pull (orBits I a) (logicalKet Ω I a S z).val = _
+<span class="ln">62</span>  rw [lk hs, lk hs]
+<span class="ln">63</span>  have pred (x : Bits Ω) :
+<span class="ln">64</span>      (∃ i ∈ I, bit i (toggle {a} x) = true) ↔ ∃ i ∈ I, bit i x = true := by
+<span class="ln">65</span>    have eq (i : ℕ) (h : i ∈ I) : bit i (toggle {a} x) = bit i x :=
+<span class="ln">66</span>      outside (by simp [show i ≠ a from fun e =&gt; ha (e ▸ h)]) x
+<span class="ln">67</span>    exact ⟨fun ⟨i,h,e⟩ =&gt; ⟨i,h,(eq i h).symm.trans e⟩,
+<span class="ln">68</span>      fun ⟨i,h,e⟩ =&gt; ⟨i,h,(eq i h).trans e⟩⟩
+<span class="ln">69</span>  have inv : Function.Involutive (orBits (Ω := Ω) I a) := by
+<span class="ln">70</span>    intro x
+<span class="ln">71</span>    by_cases e : ∃ i ∈ I, bit i x = true
+<span class="ln">72</span>    · simp only [orBits, if_pos e, if_pos ((pred x).mpr e), twice {a} x]
+<span class="ln">73</span>    · simp [orBits,e]
+<span class="ln">74</span>  apply onBasis inv
+<span class="ln">75</span>  have p : (∃ i ∈ I, bit i (bits Ω (word a S z)) = true) ↔ S ≠ ∅ := by
+<span class="ln">76</span>    have e (i : ℕ) (h : i ∈ I) : bit i (bits Ω (word a S z)) = true ↔ i ∈ S := by
+<span class="ln">77</span>      have ne : i ≠ a := fun e =&gt; ha (e ▸ h)
+<span class="ln">78</span>      cases z &lt;;&gt; simp [bit,bits,word,hi h,ne]
+<span class="ln">79</span>    constructor
+<span class="ln">80</span>    · rintro ⟨i,h,one⟩
+<span class="ln">81</span>      exact nonempty_iff_ne_empty.mp ⟨i,(e i h).mp one⟩
+<span class="ln">82</span>    · intro ne
+<span class="ln">83</span>      obtain ⟨i,h⟩ := nonempty_iff_ne_empty.mpr ne
+<span class="ln">84</span>      exact ⟨i,hs h,(e i (hs h)).mpr h⟩
+<span class="ln">85</span>  rw [orBits, if_congr p rfl rfl]
+<span class="ln">86</span>  by_cases h : S = ∅
+<span class="ln">87</span>  · simp [h]
+<span class="ln">88</span>  have no : a ∉ S := fun m =&gt; ha (hs m)
+<span class="ln">89</span>  rw [if_pos h, if_neg h]
+<span class="ln">90</span>  funext j
+<span class="ln">91</span>  cases z &lt;;&gt; by_cases e : j.val = a &lt;;&gt; simp [word,toggle,bits,e,no]</pre></details>
+<details><summary>Follow the operator norm to the column bound <small>Bounds.lean · 51–64</small></summary><pre><span class="ln">51</span>theorem coherentColumn (b : Data L I) (o : Readout L) (u : Oracle U b o) (A : V →L[ℝ] V) :
+<span class="ln">52</span>    Approx b I (o.P * A.toLinearMap) (b.ket ∅) (coherentError u A) := by
+<span class="ln">53</span>  intro x hx
+<span class="ln">54</span>  have eq : o.P (u.J (u.ideal (u.ket x false))) = if x = ∅ then b.ket ∅ else 0 := by
+<span class="ln">55</span>    rw [u.action x hx]
+<span class="ln">56</span>    split
+<span class="ln">57</span>    next e =&gt; subst x; exact u.zero _ hx
+<span class="ln">58</span>    next =&gt; exact u.one _ hx
+<span class="ln">59</span>  rw [← eq, Module.End.mul_apply, ← map_sub, ← u.init x hx]
+<span class="ln">60</span>  refine (o.contract _).trans ?_
+<span class="ln">61</span>  have h := (A.comp u.J - u.J.comp u.ideal).le_opNorm (u.ket x false)
+<span class="ln">62</span>  rw [u.unit x hx, mul_one] at h
+<span class="ln">63</span>  exact h
+<span class="ln">64</span></pre></details>
+<h3>Boolean error and the factor of two</h3>
+<p>Write ψₓ = E|x,0,0ʷ⟩. Lean takes the maximum squared norm of the wrong component over all x. The data and garbage may be arbitrary. Analyze A = E†PE. Lean constructs the inverse circuit and charges one extra stage for P. The depth is at most 2d+1 and the arity is 2s+1.</p>
+<div class="eq">x = ∅ &nbsp; ∶ &nbsp; A|0⟩ − |0⟩ = E†(P−1)ψ₀, &nbsp; ‖A|0⟩ − |0⟩‖² = ‖(1−P)ψ₀‖².<br>
+x ≠ ∅ &nbsp; ∶ &nbsp; A|x,0,0ʷ⟩ = E†Pψₓ, &nbsp; ‖A|x,0,0ʷ⟩‖² = ‖Pψₓ‖².</div>
+<p>Each squared error equals the wrong-answer probability on that input. Thus δ = √p works for every column. Comparing the full copied answer state would give √(2p). Restricting the analysis to the zero branch avoids that second component. No inference from Boolean to coherent success is needed.</p>
+<details><summary>Read the two cases of booleanColumn <small>Bounds.lean · 65–83</small></summary><pre><span class="ln">65</span>/-- Project after evaluation, then uncompute. The correct column on zero is
+<span class="ln">66</span>the original ket. On other inputs the correct projected column is zero. -/
+<span class="ln">67</span>theorem booleanColumn (b : Data L I) (o : Readout L) {R : Op V}
+<span class="ln">68</span>    (inv : R * M = 1) (iso : ∀ v, ‖R v‖ = ‖v‖) :
+<span class="ln">69</span>    Approx b I (R * (o.P * M)) (b.ket ∅) (Real.sqrt (booleanError b o M)) := by
+<span class="ln">70</span>  intro x hx
+<span class="ln">71</span>  apply Real.le_sqrt_of_sq_le
+<span class="ln">72</span>  have h : ‖wrong b o M x‖ ^ 2 ≤ booleanError b o M :=
+<span class="ln">73</span>    le_sup&#x27; (fun x =&gt; ‖wrong b o M x‖ ^ 2) (mem_powerset.mpr hx)
+<span class="ln">74</span>  apply le_trans _ h
+<span class="ln">75</span>  simp only [wrong, Module.End.mul_apply]
+<span class="ln">76</span>  split
+<span class="ln">77</span>  next e =&gt;
+<span class="ln">78</span>    subst x
+<span class="ln">79</span>    have h0 : R (M (b.ket ∅)) = b.ket ∅ := by rw [← Module.End.mul_apply, inv]; rfl
+<span class="ln">80</span>    have eq : R (o.P (M (b.ket ∅))) - b.ket ∅ =
+<span class="ln">81</span>        R (o.P (M (b.ket ∅)) - M (b.ket ∅)) := by rw [map_sub, h0]
+<span class="ln">82</span>    rw [eq, iso, norm_sub_rev]
+<span class="ln">83</span>  next =&gt; rw [sub_zero, iso]</pre></details>
+<details><summary>See the depth, size and final square <small>Bounds.lean · 99–117</small></summary><pre><span class="ln">99</span>theorem boolean (d : ℕ) (C α : ℝ) (hc : 0 &lt; C) (ha : 0 &lt; α) (hu : α ≤ 1) :
+<span class="ln">100</span>    ∃ n₀ : ℕ, ∀ {V : Type} [NormedAddCommGroup V] [NormedSpace ℝ V]
+<span class="ln">101</span>      {L : Net V} {Ω I : Wires} {s : ℕ} {M : Op V} (b : Data L I) (o : Readout L),
+<span class="ln">102</span>      n₀ ≤ I.card → (s : ℝ) ≤ C * I.card → Circuit L Ω d s M →
+<span class="ln">103</span>      (2 : ℝ) ^ (-(2 * α * I.card)) ≤ booleanError b o M := by
+<span class="ln">104</span>  obtain ⟨n, h⟩ := restricted (d+1+d) (2*C+1) α (by positivity) ha hu
+<span class="ln">105</span>  refine ⟨n+1, ?_⟩
+<span class="ln">106</span>  intro V _ _ L Ω I s M b o big cost circ
+<span class="ln">107</span>  obtain ⟨f, R, rev, inv, iso⟩ := circ.both
+<span class="ln">108</span>  have r := (f.seq o.run).seq rev
+<span class="ln">109</span>  have pos : (1 : ℝ) ≤ I.card := by exact_mod_cast (show 1 ≤ I.card by omega)
+<span class="ln">110</span>  have e := h (by omega) (by push_cast; linarith) r b (b.norm _ (empty_subset _))
+<span class="ln">111</span>    (booleanColumn b o inv iso)
+<span class="ln">112</span>  have nonneg : 0 ≤ booleanError b o M := by
+<span class="ln">113</span>    exact le_sup&#x27;_of_le (fun x =&gt; ‖wrong b o M x‖ ^ 2)
+<span class="ln">114</span>      (mem_powerset.mpr (empty_subset I)) (sq_nonneg _)
+<span class="ln">115</span>  rw [show -(2 * α * (I.card : ℝ)) = -(α * I.card) + -(α * I.card) by ring,
+<span class="ln">116</span>    Real.rpow_add (by norm_num)]
+<span class="ln">117</span>  exact (mul_self_le_mul_self (by positivity) e).trans_eq (Real.mul_self_sqrt nonneg)</pre></details>
+</section>
+
+<section id="cut"><h2>4. Track one flip through entanglement</h2>
+<p>One can factor a history as H = AB, with A acting on the chosen block and B acting trivially on its original input i. Commuting Xᵢ through B gives HXᵢ = AXᵢB = (AXᵢA†)H. Lean maintains this last relation directly.</p>
+<div class="eq">M = ∑<sub>h</sub> H<sub>h</sub>, &nbsp; H<sub>h</sub>Xᵢ = Yᵢ(h)H<sub>h</sub>.</div>
+<p>Let N count selected input sites. Each i has at most r choices for the isometry Yᵢ(h). Its support Sᵢ contains i. The blocks Sᵢ are pairwise disjoint. Expanding q fanouts gives at most 2<sup>q</sup> histories. Lean constructs these facts as fields of <code>Cut</code>.</p>
+<details><summary>Read the invariant, especially options <small>Basic.lean · 50–64</small></summary><pre><span class="ln">50</span>/-- Each surviving input has a short list of possible images of its flip.
+<span class="ln">51</span>The choice may depend on the entire history. -/
+<span class="ln">52</span>structure Cut (L : Net V) (X : ℕ → Op V) (M : Op V) (J : Wires) (B r q : ℕ) where
+<span class="ln">53</span>  S : ℕ → Wires
+<span class="ln">54</span>  size : ∀ i ∈ J, (S i).card ≤ B
+<span class="ln">55</span>  orig : ∀ i ∈ J, i ∈ S i
+<span class="ln">56</span>  sep : ∀ i ∈ J, ∀ j ∈ J, i ≠ j → Disjoint (S i) (S j)
+<span class="ln">57</span>  H : Type
+<span class="ln">58</span>  hs : Finset H
+<span class="ln">59</span>  count : hs.card ≤ 2 ^ q
+<span class="ln">60</span>  term : H → Op V
+<span class="ln">61</span>  total : ∑ h ∈ hs, term h = M
+<span class="ln">62</span>  options : ∀ i ∈ J, ∃ Y : Finset (Op V), Y.card ≤ r ∧
+<span class="ln">63</span>    (∀ y ∈ Y, IsoOn L (S i) y) ∧
+<span class="ln">64</span>    ∀ h ∈ hs, ∃ y ∈ Y, term h * X i = y * term h</pre></details>
+<p>Suppose the next branch factors as U B with U on the enlarged block and B disjoint from the old block. Then B commutes with the old Y. Writing H for the prior history gives</p>
+<div class="eq">(UBH)Xᵢ = UBYH = UYBH = (UYU⁻¹)(UBH).</div>
+<p>Only U is inverted. Earlier operations on a newly acquired wire remain inside H, even if they were projectors or created entanglement. The new options are the image of the old options paired with the choices of U.</p>
+<details><summary>See how advance constructs the new options <small>Advance.lean · 45–72</small></summary><pre><span class="ln">45</span>    total := by rw [sum_product]; simp only [← mul_sum, ← sum_mul, p.total, c.total]
+<span class="ln">46</span>    options := ?_ }⟩⟩
+<span class="ln">47</span>  · rw [mul_left_comm]
+<span class="ln">48</span>    exact Nat.mul_le_mul_left _ num
+<span class="ln">49</span>  intro i hi
+<span class="ln">50</span>  obtain ⟨A, ca, la, ea⟩ := c.options i (dj hi)
+<span class="ln">51</span>  obtain ⟨Z, cz, ez⟩ := p.factors (c.S i) (mem_filter.mp (hd hi)).2.symm
+<span class="ln">52</span>  let f := fun t : Op V × GateOp L (p.reach (c.S i)) =&gt; t.2.f * t.1 * t.2.g
+<span class="ln">53</span>  refine ⟨(A ×ˢ Z).image f, card_image_le.trans ?_, ?_, ?_⟩
+<span class="ln">54</span>  · rw [card_product]
+<span class="ln">55</span>    exact Nat.mul_le_mul ca (cz.trans (Nat.pow_le_pow_right (by decide)
+<span class="ln">56</span>      ((card_le_card inter_subset_left).trans (c.size i (dj hi)))))
+<span class="ln">57</span>  · intro y hy
+<span class="ln">58</span>    obtain ⟨⟨a,u⟩, hm, rfl⟩ := mem_image.mp hy
+<span class="ln">59</span>    have loc := la a (mem_product.mp hm).1
+<span class="ln">60</span>    refine ⟨L.mul (L.mul (L.mono subset_union_right u.forward.1)
+<span class="ln">61</span>      (L.mono subset_union_left loc.1)) (L.mono subset_union_right u.backward.1), ?_⟩
+<span class="ln">62</span>    intro x
+<span class="ln">63</span>    exact (u.forward.2 _).trans ((loc.2 _).trans (u.backward.2 x))
+<span class="ln">64</span>  · intro h hh
+<span class="ln">65</span>    obtain ⟨u, hu, b, lb, e⟩ := ez h.1 (mem_product.mp hh).1
+<span class="ln">66</span>    obtain ⟨a, ha, f&#x27;⟩ := ea h.2 (mem_product.mp hh).2
+<span class="ln">67</span>    refine ⟨f (a,u), mem_image.mpr ⟨(a,u), mem_product.mpr ⟨ha,hu⟩, rfl⟩, ?_⟩
+<span class="ln">68</span>    have comm := L.commute disjoint_sdiff (la a ha).1 lb
+<span class="ln">69</span>    change p.term h.1 * c.term h.2 * X i = u.f * a * u.g * (p.term h.1 * c.term h.2)
+<span class="ln">70</span>    rw [mul_assoc, f&#x27;, e, ← mul_assoc _ (u.f * b) (c.term h.2), mul_assoc (u.f * a),
+<span class="ln">71</span>      ← mul_assoc u.g, u.gf, one_mul, mul_assoc u.f a, comm]
+<span class="ln">72</span>    simp only [mul_assoc]</pre></details>
+</section>
+<section id="selection"><h2>5. Obtain enough disjoint blocks</h2>
+<p>The goal is a final cut with qr &lt; N. Here r plays the role of 2<sup>s</sup> for a local label bound s. The Lean induction uses an integer K depending on the depth, size coefficient and current block and option bounds.</p>
+<div class="eq">Current population n &gt; (q+1)K &nbsp; ⟹ &nbsp; a final cut with q<sub>f</sub> r<sub>f</sub> &lt; N.</div>
+<details><summary>Read Finish, Enough and the depth-zero case <small>Selection.lean · 16–29</small></summary><pre><span class="ln">16</span>def Finish (L : Net V) (X : ℕ → Op V) (M : Op V) (J : Wires) :=
+<span class="ln">17</span>  ∃ D ⊆ J, ∃ B r q, 0 &lt; r ∧ q * r &lt; D.card ∧ Nonempty (Cut L X M D B r q)
+<span class="ln">18</span>
+<span class="ln">19</span>/-- K pays both for the threshold and for each previously expanded bit. -/
+<span class="ln">20</span>def Enough (d C B r K : ℕ) :=
+<span class="ln">21</span>  ∀ {V : Type} [NormedAddCommGroup V] [NormedSpace ℝ V] {L : Net V}
+<span class="ln">22</span>    {X : ℕ → Op V} {P M : Op V} {J : Wires} {q s : ℕ},
+<span class="ln">23</span>    Cut L X P J B r q → Run L d s M → s ≤ C * J.card →
+<span class="ln">24</span>    (q+1) * K &lt; J.card → Finish L X (M * P) J
+<span class="ln">25</span>
+<span class="ln">26</span>private theorem stop (c : Cut L X P J B r q) (hr : 0 &lt; r) {K : ℕ}
+<span class="ln">27</span>    (hk : r ≤ K) (h : (q+1) * K &lt; J.card) : Finish L X (1 * P) J := by
+<span class="ln">28</span>  rw [one_mul]
+<span class="ln">29</span>  exact ⟨J, Subset.rfl, B, r, q, hr, lt_of_le_of_lt (Nat.mul_le_mul (Nat.le_succ _) hk) h, ⟨c⟩⟩</pre></details>
+<p>At one layer, w(t) is the total arity of gates of size at least t. Starting at T = 3, try intervals [T,U) until 4(w(T)−w(U)) ≤ n. Each failure decreases the integer j in 4w(T) ≤ jn by one when T is replaced by U. The initial j is 4C for the rounded integer coefficient.</p>
+<table><tr><th>Arity</th><th>What the proof does</th></tr>
+<tr><td>Below T</td><td>Absorb incident gates. The enlarged block has size at most W = B + BT for old size bound B.</td></tr>
+<tr><td>From T to U−1</td><td>Discard blocks meeting these gates. Their total arity is at most n/4.</td></tr>
+<tr><td>At least U</td><td>Expand the controlled products and discard blocks touching their controls. There are at most Cn/U expansions. Each old wire sees at most one new branch bit.</td></tr></table>
+<p>The special projection stage can discard one extra block. The cutoff gives at most n/8 expansions and n &gt; 8, so at least half the blocks remain. Greedy packing selects a block and removes old blocks that meet its enlargement. Each enlargement touches at most W old blocks by disjointness. The closure property in <code>Plan</code> makes the selected enlargements disjoint. Thus the next population n′ satisfies n ≤ Fn′ for F = 2W.</p>
+<details><summary>Check layer growth, closure and history count <small>Layer.lean · 39–57</small></summary><pre><span class="ln">39</span>Only the part of a block inside the layer is counted in reach. -/
+<span class="ln">40</span>structure Plan (L : Net V) (G : Wires) (M : Op V) (w : ℕ → ℕ) (T U : ℕ) where
+<span class="ln">41</span>  bad : Wires
+<span class="ln">42</span>  q : ℕ
+<span class="ln">43</span>  loss : bad.card + w U ≤ w T + q + 1
+<span class="ln">44</span>  budget : q * U ≤ w U
+<span class="ln">45</span>  reach : Wires → Wires
+<span class="ln">46</span>  inside : ∀ S, reach S ⊆ G
+<span class="ln">47</span>  growth : ∀ S, (reach S).card ≤ (S ∩ G).card * T
+<span class="ln">48</span>  closed : ∀ S R, Disjoint (S ∪ reach S) R → Disjoint (S ∪ reach S) (R ∪ reach R)
+<span class="ln">49</span>  H : Type
+<span class="ln">50</span>  hs : Finset H
+<span class="ln">51</span>  count : hs.card ≤ 2 ^ q
+<span class="ln">52</span>  term : H → Op V
+<span class="ln">53</span>  total : ∑ h ∈ hs, term h = M
+<span class="ln">54</span>  factors : ∀ S, Disjoint S bad →
+<span class="ln">55</span>    ∃ Z : Finset (GateOp L (reach S)), Z.card ≤ 2 ^ (S ∩ G).card ∧
+<span class="ln">56</span>      ∀ h ∈ hs, ∃ a ∈ Z, ∃ b, L.onW (G \ S) b ∧ term h = a.f * b
+<span class="ln">57</span></pre></details>
+<details><summary>Follow the greedy packing induction <small>Packing.lean · 22–53</small></summary><pre><span class="ln">22</span>theorem pack (J : Wires) (S R : ℕ → Wires) (k : ℕ)
+<span class="ln">23</span>    (sep : ∀ i ∈ J, ∀ j ∈ J, i ≠ j → Disjoint (S i) (S j))
+<span class="ln">24</span>    (incl : ∀ i ∈ J, i ∈ S i ∧ S i ⊆ R i)
+<span class="ln">25</span>    (size : ∀ i ∈ J, (R i).card ≤ k)
+<span class="ln">26</span>    (closed : ∀ i j, Disjoint (R i) (S j) → Disjoint (R i) (R j)) :
+<span class="ln">27</span>    ∃ D ⊆ J, J.card ≤ D.card * k ∧
+<span class="ln">28</span>      ∀ i ∈ D, ∀ j ∈ D, i ≠ j → Disjoint (R i) (R j) := by
+<span class="ln">29</span>  by_cases e : J.Nonempty
+<span class="ln">30</span>  · obtain ⟨i, hi⟩ := e
+<span class="ln">31</span>    let K := J.filter fun j =&gt; Disjoint (R i) (S j)
+<span class="ln">32</span>    have sub : K ⊆ J := filter_subset _ _
+<span class="ln">33</span>    have no : i ∉ K := by
+<span class="ln">34</span>      intro h
+<span class="ln">35</span>      exact disjoint_left.mp (mem_filter.mp h).2 ((incl i hi).2 (incl i hi).1) (incl i hi).1
+<span class="ln">36</span>    have smaller : K.card &lt; J.card := card_lt_card ⟨sub, fun h =&gt; no (h hi)⟩
+<span class="ln">37</span>    obtain ⟨D, hd, num, pairs⟩ := pack K S R k
+<span class="ln">38</span>      (fun a ha b hb =&gt; sep a (sub ha) b (sub hb)) (fun a ha =&gt; incl a (sub ha))
+<span class="ln">39</span>      (fun a ha =&gt; size a (sub ha)) closed
+<span class="ln">40</span>    refine ⟨insert i D, insert_subset hi (hd.trans sub), ?_, ?_⟩
+<span class="ln">41</span>    · rw [card_insert_of_notMem (show i ∉ D from fun h =&gt; no (hd h)), add_mul, one_mul]
+<span class="ln">42</span>      have h : K.card + (J.filter fun j =&gt; ¬ Disjoint (R i) (S j)).card = J.card :=
+<span class="ln">43</span>        card_filter_add_card_filter_not _
+<span class="ln">44</span>      have loss := (touched sep (R i)).trans (size i hi)
+<span class="ln">45</span>      omega
+<span class="ln">46</span>    · intro a ha b hb ne
+<span class="ln">47</span>      rcases mem_insert.mp ha with rfl | haD &lt;;&gt; rcases mem_insert.mp hb with rfl | hbD
+<span class="ln">48</span>      · exact False.elim (ne rfl)
+<span class="ln">49</span>      · exact closed _ _ (mem_filter.mp (hd hbD)).2
+<span class="ln">50</span>      · exact (closed _ _ (mem_filter.mp (hd haD)).2).symm
+<span class="ln">51</span>      · exact pairs a haD b hbD ne
+<span class="ln">52</span>  · exact ⟨∅, empty_subset _, by simp [not_nonempty_iff_eq_empty.mp e], by simp⟩
+<span class="ln">53</span>termination_by J.card</pre></details>
+<p>For a proposed T, first get the next-depth threshold k with coefficient CF, block bound W and option bound r·2<sup>B</sup>. Then set U = T+1+(C+1)(8+2kF). For x current expansions, xU ≤ Cn implies x(8+2kF) ≤ n. In particular 2xkF ≤ n. The current threshold guarantees 2(q+1)kF &lt; n. Adding gives</p>
+<div class="eq">2(q+x+1)kF &lt; 2n ≤ 2Fn′, &nbsp; so &nbsp; (q+x+1)k &lt; n′.</div>
+<p>This supplies the next induction hypothesis. Look at lines 57 and 58 below. The recursive constant k is known when U is chosen. This proof needs no separate guarantee βn on the final population.</p>
+<details><summary>Inspect the interval recursion and budget <small>Selection.lean · 47–103</small></summary><pre><span class="ln">47</span>private theorem intervals (d C B r : ℕ) (hr : 0 &lt; r)
+<span class="ln">48</span>    (ih : ∀ C B r, 0 &lt; r → ∃ K, Enough d C B r K)
+<span class="ln">49</span>    (j T : ℕ) (ht : 3 ≤ T) :
+<span class="ln">50</span>    ∃ K : ℕ, ∀ {V : Type} [NormedAddCommGroup V] [NormedSpace ℝ V] {L : Net V}
+<span class="ln">51</span>      {X : ℕ → Op V} {P A M : Op V} {J G : Wires} {q s : ℕ} {w : ℕ → ℕ},
+<span class="ln">52</span>      Cut L X P J B r q → Stage L G A w → Run L d s M →
+<span class="ln">53</span>      w 0 + s ≤ C * J.card → 4 * w T ≤ j * J.card →
+<span class="ln">54</span>      (q+1) * K &lt; J.card → Finish L X (M * A * P) J := by
+<span class="ln">55</span>  let W := width B T
+<span class="ln">56</span>  let F := 2 * W
+<span class="ln">57</span>  obtain ⟨k, hk⟩ := ih (C * F) W (r * 2 ^ B) (by positivity)
+<span class="ln">58</span>  let U := T + 1 + (C+1) * (8 + 2 * (k * F))
+<span class="ln">59</span>  have hu : T &lt; U := by unfold U; omega
+<span class="ln">60</span>  have nextTry : ∃ K : ℕ, ∀ {V : Type} [NormedAddCommGroup V] [NormedSpace ℝ V] {L : Net V}
+<span class="ln">61</span>      {X : ℕ → Op V} {P A M : Op V} {J G : Wires} {q s : ℕ} {w : ℕ → ℕ},
+<span class="ln">62</span>      Cut L X P J B r q → Stage L G A w → Run L d s M →
+<span class="ln">63</span>      w 0 + s ≤ C * J.card → 4 * w U + J.card &lt; 4 * w T →
+<span class="ln">64</span>      4 * w T ≤ j * J.card → (q+1) * K &lt; J.card → Finish L X (M * A * P) J := by
+<span class="ln">65</span>    cases j with
+<span class="ln">66</span>    | zero =&gt; exact ⟨0, by intros; simp_all only [zero_mul]; omega⟩
+<span class="ln">67</span>    | succ j =&gt;
+<span class="ln">68</span>      obtain ⟨K, hK⟩ := intervals d C B r hr ih j U (by omega)
+<span class="ln">69</span>      refine ⟨K, ?_⟩
+<span class="ln">70</span>      intro V _ _ L X P A M J G q s w c a tail cost heavy m small
+<span class="ln">71</span>      rw [Nat.succ_mul j] at m
+<span class="ln">72</span>      exact hK c a tail cost (by omega) small
+<span class="ln">73</span>  obtain ⟨K, hK⟩ := nextTry
+<span class="ln">74</span>  let R := 8 + 2 * (k * F) + K
+<span class="ln">75</span>  refine ⟨R, ?_⟩
+<span class="ln">76</span>  intro V _ _ L X P A M J G q s w c a tail cost m small
+<span class="ln">77</span>  by_cases gap : 4 * w T ≤ 4 * w U + J.card
+<span class="ln">78</span>  · obtain ⟨p⟩ := a.plan ht hu
+<span class="ln">79</span>    have n : 8 &lt; J.card := lt_of_le_of_lt (show 8 ≤ (q+1) * R from
+<span class="ln">80</span>      (show 8 ≤ R by unfold R; omega).trans (Nat.le_mul_of_pos_left _ (by omega))) small
+<span class="ln">81</span>    have budget := p.budget.trans ((a.cost U).trans ((Nat.le_add_right _ _).trans cost))
+<span class="ln">82</span>    have paid : p.q * (8 + 2 * (k * F)) ≤ J.card := allowance budget (Nat.le_add_left _ _)
+<span class="ln">83</span>    rw [mul_add, ← mul_assoc p.q 2, mul_comm p.q 2, mul_assoc 2] at paid
+<span class="ln">84</span>    have few : 2 * p.bad.card ≤ J.card := by have := p.loss; omega
+<span class="ln">85</span>    obtain ⟨D, sub, num, ⟨c&#x27;⟩⟩ := advance c p few
+<span class="ln">86</span>    change J.card ≤ D.card * F at num
+<span class="ln">87</span>    have room : (q+p.q+1) * k &lt; D.card := by
+<span class="ln">88</span>      have old : (q+1) * (2 * (k * F)) &lt; J.card := lt_of_le_of_lt
+<span class="ln">89</span>        (Nat.mul_le_mul_left _ (show 2 * (k * F) ≤ R by unfold R; omega)) small
+<span class="ln">90</span>      rw [mul_left_comm] at old
+<span class="ln">91</span>      apply lt_of_mul_lt_mul_right _ (Nat.zero_le F)
+<span class="ln">92</span>      rw [mul_assoc, show q + p.q + 1 = q + 1 + p.q by omega, add_mul]
+<span class="ln">93</span>      omega
+<span class="ln">94</span>    have price : s ≤ C * F * D.card := calc
+<span class="ln">95</span>      _ ≤ C * J.card := (Nat.le_add_left _ _).trans cost
+<span class="ln">96</span>      _ ≤ C * (D.card * F) := Nat.mul_le_mul_left _ num
+<span class="ln">97</span>      _ = _ := by ring
+<span class="ln">98</span>    obtain ⟨E, ed, rest⟩ := hk c&#x27; tail price room
+<span class="ln">99</span>    rw [mul_assoc]
+<span class="ln">100</span>    exact ⟨E, ed.trans sub, rest⟩
+<span class="ln">101</span>  · exact hK c a tail cost (lt_of_not_ge gap) m
+<span class="ln">102</span>      (lt_of_le_of_lt (Nat.mul_le_mul_left _ (show K ≤ R by unfold R; omega)) small)
+<span class="ln">103</span>termination_by j</pre></details>
+<details><summary>See how the depth induction starts it <small>Selection.lean · 105–122</small></summary><pre><span class="ln">105</span>theorem selection (d C B r : ℕ) (hr : 0 &lt; r) : ∃ K, Enough d C B r K := by
+<span class="ln">106</span>  induction d generalizing C B r with
+<span class="ln">107</span>  | zero =&gt;
+<span class="ln">108</span>    refine ⟨r, ?_⟩
+<span class="ln">109</span>    intro V _ _ L X P M J q s c run cost small
+<span class="ln">110</span>    cases run
+<span class="ln">111</span>    exact stop c hr le_rfl small
+<span class="ln">112</span>  | succ d ih =&gt;
+<span class="ln">113</span>    obtain ⟨K, hK⟩ := intervals d C B r hr ih (4*C) 3 le_rfl
+<span class="ln">114</span>    refine ⟨K+r, ?_⟩
+<span class="ln">115</span>    intro V _ _ L X P M J q s c run cost small
+<span class="ln">116</span>    cases run with
+<span class="ln">117</span>    | nil =&gt; exact stop c hr (Nat.le_add_left _ _) small
+<span class="ln">118</span>    | @step _ s G A M w a tail =&gt;
+<span class="ln">119</span>      apply hK c a tail cost
+<span class="ln">120</span>      · rw [mul_assoc]
+<span class="ln">121</span>        exact Nat.mul_le_mul_left _ ((a.cost 3).trans ((Nat.le_add_right _ _).trans cost))
+<span class="ln">122</span>      · exact lt_of_le_of_lt (Nat.mul_le_mul_left _ (Nat.le_add_right _ _)) small</pre></details>
+</section>
+<section id="witness"><h2>6. Eliminate histories one site at a time</h2>
+<p>Read <code>Witness.lean</code> line 63 first. For a chosen flip image Y at site i, form the linear difference</p>
+<div class="eq">Dᵢ(A) = AXᵢ − YA.</div>
+<p>Whenever HXᵢ = YH, this difference is zero on the entire history H. Another site j with HXⱼ = ZH still satisfies its relation after the difference. Input flips commute, and Y commutes with Z by disjoint support.</p>
+<div class="eq">Dᵢ(H)Xⱼ = HXⱼXᵢ − YZH = ZHXᵢ − ZYH = ZDᵢ(H).</div>
+<details><summary>See the difference and the sum over survivors <small>Witness.lean · 57–71</small></summary><pre><span class="ln">57</span>    obtain ⟨i, hi⟩ := card_pos.mp jp
+<span class="ln">58</span>    obtain ⟨Y, hY, hloc, cover⟩ := c.options i hi
+<span class="ln">59</span>    let p := fun y h =&gt; c.term h * b.X i = y * c.term h
+<span class="ln">60</span>    obtain ⟨y, hy, hh⟩ := hit p ne hY cover
+<span class="ln">61</span>    let s := c.hs.filter (fun h =&gt; ¬p y h)
+<span class="ln">62</span>    have ss : s ⊆ c.hs := filter_subset _ _
+<span class="ln">63</span>    let d := fun A : Op V =&gt; A * b.X i - y * A
+<span class="ln">64</span>    have total : ∑ h ∈ s, d (c.term h) = d M := by
+<span class="ln">65</span>      calc
+<span class="ln">66</span>        _ = ∑ h ∈ c.hs, d (c.term h) := by
+<span class="ln">67</span>          apply sum_subset ss
+<span class="ln">68</span>          intro h hm hn
+<span class="ln">69</span>          have hp : p y h := by by_contra h&#x27;; exact hn (mem_filter.mpr ⟨hm, h&#x27;⟩)
+<span class="ln">70</span>          exact sub_eq_zero.mpr hp
+<span class="ln">71</span>        _ = _ := by simp only [d, sum_sub_distrib, ← sum_mul, ← mul_sum, c.total]</pre></details>
+<details><summary>Check the invariant on all remaining sites <small>Witness.lean · 72–95</small></summary><pre><span class="ln">72</span>    have rest : J.erase i ⊆ J := erase_subset _ _
+<span class="ln">73</span>    let c&#x27; : Cut L b.X (d M) (J.erase i) B r q := {
+<span class="ln">74</span>      S := c.S
+<span class="ln">75</span>      size := fun j hj =&gt; c.size j (rest hj)
+<span class="ln">76</span>      orig := fun j hj =&gt; c.orig j (rest hj)
+<span class="ln">77</span>      sep := fun j hj k hk =&gt; c.sep j (rest hj) k (rest hk)
+<span class="ln">78</span>      H := c.H
+<span class="ln">79</span>      hs := s
+<span class="ln">80</span>      count := (card_le_card ss).trans c.count
+<span class="ln">81</span>      term := fun h =&gt; d (c.term h)
+<span class="ln">82</span>      total := total
+<span class="ln">83</span>      options := by
+<span class="ln">84</span>        intro j hj
+<span class="ln">85</span>        obtain ⟨hne, hj&#x27;⟩ := mem_erase.mp hj
+<span class="ln">86</span>        obtain ⟨Z, hZ, hl, hc⟩ := c.options j hj&#x27;
+<span class="ln">87</span>        refine ⟨Z, hZ, hl, fun h hm =&gt; ?_⟩
+<span class="ln">88</span>        obtain ⟨w, hw, eq⟩ := hc h (ss hm)
+<span class="ln">89</span>        refine ⟨w, hw, ?_⟩
+<span class="ln">90</span>        have comm := L.commute (c.sep i hi j hj&#x27; hne.symm) (hloc y hy).1 (hl w hw).1
+<span class="ln">91</span>        have xx := L.commute (show Disjoint ({i} : Wires) {j} by simp [Ne.symm hne])
+<span class="ln">92</span>          (b.flip i (sub hi)).1 (b.flip j (sub hj&#x27;)).1
+<span class="ln">93</span>        dsimp [d]
+<span class="ln">94</span>        rw [sub_mul, mul_sub, mul_assoc, xx, ← mul_assoc, eq, mul_assoc y, eq,
+<span class="ln">95</span>          ← mul_assoc y, comm, mul_assoc, mul_assoc] }</pre></details>
+<h3>Example with two inputs</h3>
+<p>Write M₀₁ for the output vector on input 01. Eliminate the first bit with Y₁, then the second with Y₂. The values on the remaining inputs are</p>
+<table><tr><th>Step</th><th>Output columns</th></tr>
+<tr><td>First difference</td><td>M₁₀ − Y₁M₀₀ &nbsp; and &nbsp; M₁₁ − Y₁M₀₁</td></tr>
+<tr><td>Second difference</td><td>M₁₁ − Y₁M₀₁ − Y₂M₁₀ + Y₂Y₁M₀₀</td></tr>
+<tr><td>Ideal map</td><td>Only M₀₀ = z survives. The result Y₂Y₁z has norm one.</td></tr></table>
+<p>Every difference replaces z by −Yz on the zero column. If errors on the two columns are e₁ and e₀ with norms at most δ, the new error obeys ‖e₁−Ye₀‖ ≤ ‖e₁‖+‖e₀‖ ≤ 2δ. Each additional site therefore costs at most a factor of two in this estimate.</p>
+<details><summary>Find the triangle inequality and recursive call <small>Witness.lean · 104–125</small></summary><pre><span class="ln">104</span>    have ap&#x27; : Approx b (J.erase i) (d M) (-(y z)) (2 * ε) := by
+<span class="ln">105</span>      intro x hx
+<span class="ln">106</span>      have no : i ∉ x := fun h =&gt; notMem_erase i J (hx h)
+<span class="ln">107</span>      have a := ap (insert i x) (insert_subset hi (hx.trans rest))
+<span class="ln">108</span>      simp only [insert_ne_empty, if_false, sub_zero] at a
+<span class="ln">109</span>      have e := ap x (hx.trans rest)
+<span class="ln">110</span>      have f : (if x = ∅ then -(y z) else 0) = -y (if x = ∅ then z else 0) := by
+<span class="ln">111</span>        split &lt;;&gt; simp
+<span class="ln">112</span>      rw [f]
+<span class="ln">113</span>      dsimp [d]
+<span class="ln">114</span>      rw [b.step i (sub hi) x ((hx.trans rest).trans sub) no]
+<span class="ln">115</span>      have alg (a b c : V) : a - b - -c = a - (b - c) := by abel
+<span class="ln">116</span>      rw [alg, ← map_sub]
+<span class="ln">117</span>      exact (norm_sub_le _ _).trans (by rw [(hloc y hy).2]; linarith)
+<span class="ln">118</span>    have ih := separateAux b c&#x27; (rest.trans sub) hr dec (by rw [norm_neg, (hloc y hy).2, hz]) ap&#x27;
+<span class="ln">119</span>    rw [← card_erase_add_one hi, pow_succ, mul_assoc]
+<span class="ln">120</span>    exact ih
+<span class="ln">121</span>  · have h := ap ∅ (empty_subset _)
+<span class="ln">122</span>    have m : M = 0 := by rw [← c.total, not_nonempty_iff_eq_empty.mp ne, sum_empty]
+<span class="ln">123</span>    simp [m, hz] at h
+<span class="ln">124</span>    exact h.trans (le_mul_of_one_le_left (by linarith) (one_le_pow₀ (by norm_num)))
+<span class="ln">125</span>termination_by J.card</pre></details>
+<h3>Why one sequence cancels the whole sum</h3>
+<p>Among H remaining histories at least H/r match some option, since their r matching sets cover them. Choose that option. If k sites remain, the invariant is H &lt; exp(k/r). Initially H ≤ 2<sup>q</sup> ≤ exp(q) &lt; exp(N/r) by qr &lt; N. After one step the survivors satisfy</p>
+<div class="eq">H′ ≤ H(1−1/r) ≤ H exp(−1/r) &lt; exp((k−1)/r).</div>
+<p>With no sites left the count is an integer below one. If it reaches zero earlier, Lean stops early. The transformed actual operator is zero and the ideal zero column still has norm one. Hence 1 ≤ 2<sup>N</sup>δ. This is the separation argument. It needs neither random sampling nor a general trace-norm lemma.</p>
+<details><summary>Check the covering and shrinkage inequalities <small>Witness.lean · 7–43</small></summary><pre><span class="ln">7</span>
+<span class="ln">8</span>/-- One choice hits at least a 1/r fraction of the remaining histories. -/
+<span class="ln">9</span>private theorem hit {H Y : Type} {s : Finset H} {t : Finset Y} {r : ℕ}
+<span class="ln">10</span>    (p : Y → H → Prop) (hs : s.Nonempty) (ht : t.card ≤ r)
+<span class="ln">11</span>    (cover : ∀ h ∈ s, ∃ y ∈ t, p y h) :
+<span class="ln">12</span>    ∃ y ∈ t, s.card ≤ r * (s.filter (p y)).card := by
+<span class="ln">13</span>  obtain ⟨h, hh⟩ := hs
+<span class="ln">14</span>  obtain ⟨a, ha, _⟩ := cover h hh
+<span class="ln">15</span>  obtain ⟨y, hy, hmax⟩ := exists_max_image t (fun y =&gt; (s.filter (p y)).card) ⟨a, ha⟩
+<span class="ln">16</span>  refine ⟨y, hy, ?_⟩
+<span class="ln">17</span>  calc
+<span class="ln">18</span>    s.card = ∑ _ ∈ s, (1 : ℕ) := by simp
+<span class="ln">19</span>    _ ≤ ∑ i ∈ s, ∑ b ∈ t, if p b i then 1 else 0 := by
+<span class="ln">20</span>      apply sum_le_sum
+<span class="ln">21</span>      intro i hi
+<span class="ln">22</span>      rw [sum_boole, Nat.cast_id]
+<span class="ln">23</span>      obtain ⟨b, hb, hp⟩ := cover i hi
+<span class="ln">24</span>      exact card_pos.mpr ⟨b, mem_filter.mpr ⟨hb, hp⟩⟩
+<span class="ln">25</span>    _ = ∑ b ∈ t, (s.filter (p b)).card := by rw [sum_comm]; simp only [sum_boole, Nat.cast_id]
+<span class="ln">26</span>    _ ≤ t.card * (s.filter (p y)).card := sum_le_card_nsmul _ _ _ hmax
+<span class="ln">27</span>    _ ≤ _ := Nat.mul_le_mul_right _ ht
+<span class="ln">28</span>
+<span class="ln">29</span>private theorem shrink {n a k r : ℕ} (hr : 0 &lt; r) (hk : n ≤ r * a)
+<span class="ln">30</span>    (h : (n : ℝ) &lt; Real.exp (((k : ℝ) + 1) / r)) :
+<span class="ln">31</span>    (n : ℝ) - a &lt; Real.exp ((k : ℝ) / r) := by
+<span class="ln">32</span>  have hr&#x27; : (0 : ℝ) &lt; r := by exact_mod_cast hr
+<span class="ln">33</span>  have ha : (n : ℝ) ≤ r * (a : ℝ) := by exact_mod_cast hk
+<span class="ln">34</span>  calc
+<span class="ln">35</span>    _ ≤ (n : ℝ) * (-(1 / (r : ℝ)) + 1) := by
+<span class="ln">36</span>      have e := (div_le_iff₀ hr&#x27;).mpr (show (n : ℝ) ≤ a * (r : ℝ) by rwa [mul_comm])
+<span class="ln">37</span>      rw [mul_add, mul_neg, ← mul_div_assoc, mul_one]
+<span class="ln">38</span>      linarith
+<span class="ln">39</span>    _ ≤ (n : ℝ) * Real.exp (-(1 / (r : ℝ))) :=
+<span class="ln">40</span>      mul_le_mul_of_nonneg_left (Real.add_one_le_exp _) (by positivity)
+<span class="ln">41</span>    _ &lt; Real.exp (((k : ℝ) + 1) / r) * Real.exp (-(1 / (r : ℝ))) :=
+<span class="ln">42</span>      mul_lt_mul_of_pos_right h (Real.exp_pos _)
+<span class="ln">43</span>    _ = _ := by rw [← Real.exp_add, add_div]; ring_nf</pre></details>
+<details><summary>Read the witness theorem separate <small>Witness.lean · 128–138</small></summary><pre><span class="ln">128</span>theorem separate (b : Data L I) (c : Cut L b.X M J B r q)
+<span class="ln">129</span>    (sub : J ⊆ I) (hr : 0 &lt; r) (charge : q * r &lt; J.card)
+<span class="ln">130</span>    (hz : ‖z‖ = 1) (ap : Approx b J M z ε) : 1 ≤ 2 ^ J.card * ε := by
+<span class="ln">131</span>  apply separateAux b c sub hr _ hz ap
+<span class="ln">132</span>  have lt : (q : ℝ) &lt; J.card / (r : ℝ) :=
+<span class="ln">133</span>    (lt_div_iff₀ (by exact_mod_cast hr : (0 : ℝ) &lt; r)).mpr (by exact_mod_cast charge)
+<span class="ln">134</span>  calc
+<span class="ln">135</span>    _ ≤ (2 : ℝ) ^ q := by exact_mod_cast c.count
+<span class="ln">136</span>    _ ≤ Real.exp 1 ^ q := pow_le_pow_left₀ (by norm_num) (by linarith [Real.add_one_le_exp 1]) _
+<span class="ln">137</span>    _ = Real.exp q := by rw [← Real.exp_nat_mul, mul_one]
+<span class="ln">138</span>    _ &lt; _ := Real.exp_lt_exp.mpr lt</pre></details>
+</section>
+<section id="finish"><h2>7. Return to the original n inputs</h2>
+<p>Set m = ⌊αn⌋. For large n, αn ≥ 2, so m ≥ αn−1 ≥ αn/2. Keep m inputs free. The run still has fixed depth and arity bounded by a constant times m, because Cn ≤ (2C/α)m for the run's size coefficient C. Choose a larger integer coefficient and then the corresponding K. For αn &gt; K+2 the initial condition m &gt; K holds.</p>
+<div class="eq">1 ≤ 2<sup>N</sup>δ &nbsp; ⟹ &nbsp; δ ≥ 2<sup>−N</sup> ≥ 2<sup>−m</sup> ≥ 2<sup>−αn</sup>.</div>
+<p>Use δ = ε for the coherent run PM and δ = √p for E†PE. Squaring the latter gives p ≥ 2<sup>−2αn</sup>. The weaker estimate in <code>WideOR.paperBoolean</code> follows by multiplying this lower bound by 1/2.</p>
+<details><summary>Follow the floor and the two subset restrictions <small>Restriction.lean · 26–63</small></summary><pre><span class="ln">26</span>theorem restricted (d : ℕ) (C α : ℝ) (_hc : 0 &lt; C) (ha : 0 &lt; α) (hu : α ≤ 1) :
+<span class="ln">27</span>    ∃ n₀ : ℕ, ∀ {V : Type} [NormedAddCommGroup V] [NormedSpace ℝ V]
+<span class="ln">28</span>      {L : Net V} {I : Wires} {s : ℕ} {M : Op V} {ε : ℝ} {z : V},
+<span class="ln">29</span>      n₀ ≤ I.card → (s : ℝ) ≤ C * I.card → Run L d s M →
+<span class="ln">30</span>      ∀ b : Data L I, ‖z‖ = 1 → Approx b I M z ε →
+<span class="ln">31</span>      (2 : ℝ) ^ (-(α * I.card)) ≤ ε := by
+<span class="ln">32</span>  obtain ⟨A, hA⟩ := exists_nat_gt (2 * C / α)
+<span class="ln">33</span>  obtain ⟨K, hK⟩ := selection d A 1 1 (by decide)
+<span class="ln">34</span>  obtain ⟨n, hn⟩ := exists_nat_gt (((K : ℝ) + 2) / α)
+<span class="ln">35</span>  refine ⟨n, ?_⟩
+<span class="ln">36</span>  intro V _ _ L I s M ε z big cost run b norm ap
+<span class="ln">37</span>  let m := ⌊α * I.card⌋₊
+<span class="ln">38</span>  have ge : (K : ℝ) + 2 &lt; α * I.card := by
+<span class="ln">39</span>    rw [mul_comm]
+<span class="ln">40</span>    exact (div_lt_iff₀ ha).mp (hn.trans_le (by exact_mod_cast big))
+<span class="ln">41</span>  have lo : α * I.card &lt; (m : ℝ) + 1 := Nat.lt_floor_add_one _
+<span class="ln">42</span>  have hi : (m : ℝ) ≤ α * I.card := Nat.floor_le (by positivity)
+<span class="ln">43</span>  have kg : K &lt; m := by exact_mod_cast (show (K : ℝ) &lt; m by linarith)
+<span class="ln">44</span>  have fit : m ≤ I.card := by
+<span class="ln">45</span>    exact_mod_cast hi.trans (mul_le_of_le_one_left (by positivity) hu)
+<span class="ln">46</span>  have price : s ≤ A * m := by
+<span class="ln">47</span>    have am : α * I.card ≤ 2 * m := by linarith
+<span class="ln">48</span>    have h1 := mul_le_mul_of_nonneg_right ((div_lt_iff₀ ha).mp hA).le (Nat.cast_nonneg I.card)
+<span class="ln">49</span>    have h2 := mul_le_mul_of_nonneg_left am (Nat.cast_nonneg A)
+<span class="ln">50</span>    exact_mod_cast (show (s : ℝ) ≤ (A : ℝ) * m by linarith)
+<span class="ln">51</span>  obtain ⟨J, ji, cj⟩ := exists_subset_card_eq fit
+<span class="ln">52</span>  obtain ⟨D, dj, B, r, q, hr, hq, ⟨c⟩⟩ :=
+<span class="ln">53</span>    hK (start b J ji) run (by rwa [cj]) (by simpa [cj] using kg)
+<span class="ln">54</span>  have e := separate b c (dj.trans ji) hr hq norm (by
+<span class="ln">55</span>    rw [mul_one]
+<span class="ln">56</span>    exact fun x hx =&gt; ap x (hx.trans (dj.trans ji)))
+<span class="ln">57</span>  have dn : (D.card : ℝ) ≤ α * I.card := le_trans
+<span class="ln">58</span>    (by exact_mod_cast ((card_le_card dj).trans_eq cj) : (D.card : ℝ) ≤ m) hi
+<span class="ln">59</span>  calc
+<span class="ln">60</span>    _ ≤ (2 : ℝ) ^ (-(D.card : ℝ)) :=
+<span class="ln">61</span>      Real.rpow_le_rpow_of_exponent_le (by norm_num) (neg_le_neg dn)
+<span class="ln">62</span>    _ = 1 / 2 ^ D.card := by rw [Real.rpow_neg (by norm_num), Real.rpow_natCast, one_div]
+<span class="ln">63</span>    _ ≤ ε := (div_le_iff₀ (by positivity)).mpr (by rwa [mul_comm])</pre></details>
+<p>For a desired exponential rate c &gt; 0 take α = min(1,c/4), so 2α &lt; c. Apply the bounds with coefficient B = C + d(C+2). Exponential accuracy forces s &gt; Bn. If workspace w ≤ Cn then for n ≥ 1, s ≤ d(n+1+w) ≤ d(C+2)n ≤ Bn, a contradiction. Exact circuits qualify since zero lies below every positive tolerance. Taking C arbitrarily large proves both superlinear conclusions without giving a particular rate.</p>
+<details><summary>Read the concrete superlinear conclusion <small>Main.lean · 24–39</small></summary><pre><span class="ln">24</span>theorem superlinear (d : ℕ) (C c : ℝ) (hc : 0 &lt; C) (hr : 0 &lt; c) :
+<span class="ln">25</span>    ∃ n₀ : ℕ, ∀ {Ω I : Wires} {a s w : ℕ} {M : Op (State Ω)}
+<span class="ln">26</span>      (hi : I ⊆ Ω) (hw : a ∈ Ω) (ha : a ∉ I),
+<span class="ln">27</span>      n₀ ≤ I.card → Ω.card = I.card + 1 + w → Circuit (net Ω) Ω d s M →
+<span class="ln">28</span>      (coherentError (oracle hi hw ha) (LinearMap.toContinuousLinearMap M)
+<span class="ln">29</span>        ≤ (2 : ℝ) ^ (-(c * I.card)) ∨
+<span class="ln">30</span>       booleanError (data Ω I) (readout Ω a) M ≤ (2 : ℝ) ^ (-(c * I.card))) →
+<span class="ln">31</span>      C * I.card &lt; s ∧ C * I.card &lt; w := by
+<span class="ln">32</span>  obtain ⟨n,h⟩ := obstruction d C c hc hr
+<span class="ln">33</span>  refine ⟨n, ?_⟩
+<span class="ln">34</span>  intro Ω I a s w M hi hw ha big width circ acc
+<span class="ln">35</span>  apply h (data Ω I) (readout Ω a) big width.le circ
+<span class="ln">36</span>  right
+<span class="ln">37</span>  rcases acc with clean | eval
+<span class="ln">38</span>  · exact Or.inr ⟨_,_,_,oracle hi hw ha, LinearMap.toContinuousLinearMap M, rfl, clean⟩
+<span class="ln">39</span>  · exact Or.inl eval</pre></details>
+<details><summary>Trace the contradiction and width bound <small>Corollary.lean · 14–55</small></summary><pre><span class="ln">14</span>w counts the wires beyond the inputs and one answer wire. -/
+<span class="ln">15</span>theorem obstruction (d : ℕ) (C c : ℝ) (hc : 0 &lt; C) (hr : 0 &lt; c) :
+<span class="ln">16</span>    ∃ n₀ : ℕ, ∀ {V : Type} [NormedAddCommGroup V] [NormedSpace ℝ V]
+<span class="ln">17</span>      {L : Net V} {I Ω : Wires} {s w : ℕ} {M : Op V} (b : Data L I) (o : Readout L),
+<span class="ln">18</span>      n₀ ≤ I.card → Ω.card ≤ I.card + 1 + w → Circuit L Ω d s M →
+<span class="ln">19</span>      (Accurate b o M 0 ∨ Accurate b o M ((2 : ℝ) ^ (-(c * I.card)))) →
+<span class="ln">20</span>      C * I.card &lt; s ∧ C * I.card &lt; w := by
+<span class="ln">21</span>  let B := C + d * (C + 2)
+<span class="ln">22</span>  have hb : 0 &lt; B := by unfold B; positivity
+<span class="ln">23</span>  let α := min 1 (c / 4)
+<span class="ln">24</span>  have ha : 0 &lt; α := lt_min (by norm_num) (by positivity)
+<span class="ln">25</span>  have hu : α ≤ 1 := min_le_left _ _
+<span class="ln">26</span>  have lt : 2 * α &lt; c := by linarith [show α ≤ c / 4 from min_le_right _ _]
+<span class="ln">27</span>  obtain ⟨n,h⟩ := coherent d B α hb ha hu
+<span class="ln">28</span>  obtain ⟨m,g⟩ := boolean d B α hb ha hu
+<span class="ln">29</span>  refine ⟨n+m+1, ?_⟩
+<span class="ln">30</span>  intro V _ _ L I Ω s w M b o big width circ good
+<span class="ln">31</span>  have pos : (1 : ℝ) ≤ I.card := by exact_mod_cast (show 1 ≤ I.card by omega)
+<span class="ln">32</span>  have np : (0 : ℝ) &lt; I.card := by linarith
+<span class="ln">33</span>  have high : B * I.card &lt; (s : ℝ) := by
+<span class="ln">34</span>    by_contra! low
+<span class="ln">35</span>    have gap (x : ℝ) (hx : x &lt; c) :
+<span class="ln">36</span>        (2 : ℝ) ^ (-(c * I.card)) &lt; 2 ^ (-(x * I.card)) :=
+<span class="ln">37</span>      Real.rpow_lt_rpow_of_exponent_lt (by norm_num)
+<span class="ln">38</span>        (neg_lt_neg (mul_lt_mul_of_pos_right hx np))
+<span class="ln">39</span>    have fail (t : ℝ) (le : t ≤ (2 : ℝ) ^ (-(c * I.card))) : ¬Accurate b o M t := by
+<span class="ln">40</span>      rintro (p | ⟨U, inst, scal, u, A, rfl, e⟩)
+<span class="ln">41</span>      · exact (not_lt_of_ge ((g b o (by omega) low circ).trans (p.trans le))) (gap _ lt)
+<span class="ln">42</span>      · exact (not_lt_of_ge ((h b o u A (by omega) low circ).trans (e.trans le)))
+<span class="ln">43</span>          (gap _ (by linarith))
+<span class="ln">44</span>    exact good.elim (fail _ (by positivity)) (fail _ le_rfl)
+<span class="ln">45</span>  constructor
+<span class="ln">46</span>  · have bc : C ≤ B := le_add_of_nonneg_right (by positivity)
+<span class="ln">47</span>    exact (mul_le_mul_of_nonneg_right bc np.le).trans_lt high
+<span class="ln">48</span>  · by_contra! small
+<span class="ln">49</span>    have total : (Ω.card : ℝ) ≤ (I.card : ℝ) + 1 + w := by exact_mod_cast width
+<span class="ln">50</span>    have vol : (s : ℝ) ≤ d * (Ω.card : ℝ) := by exact_mod_cast circ.volume
+<span class="ln">51</span>    have ww : (Ω.card : ℝ) ≤ (C+2) * I.card := by linarith
+<span class="ln">52</span>    have v := vol.trans (mul_le_mul_of_nonneg_left ww (Nat.cast_nonneg d))
+<span class="ln">53</span>    unfold B at high
+<span class="ln">54</span>    linarith [mul_pos hc np]
+<span class="ln">55</span></pre></details>
+</section>
+<section id="check"><h2>8. Verify the files</h2>
+<p>From the directory containing <code>lakefile.toml</code>, run the following commands. The root file prints the types with <code>#check</code> and the logical dependencies with <code>#print axioms</code>.</p>
+<pre>lake build
+lake env lean WideOR.lean
+LEAN_NUM_THREADS=1 lake env leanchecker -v WideOR</pre>
+<p>The build and serial kernel replay passed. Lean reports <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>. These are standard Lean dependencies. Replay checks the declarations again with the same kernel. The remaining human check is the correspondence of the definitions with the intended theorem.</p>
+<p class="aside">This guide covers the lower bounds. See the <a href="upper.html">upper-bound guide</a> for the two constructions.</p>
+</section></main></html>

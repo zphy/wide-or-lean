@@ -1,0 +1,10 @@
+name = "wide-or"
+defaultTargets = ["WideOR"]
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.32.0"
+
+[[lean_lib]]
+name = "WideOR"
